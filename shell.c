@@ -11,8 +11,16 @@
 #include <sys/wait.h>
 
 #define COMMANDS_NUMBER 6
+#define BUILTIN_COMMANDS_NUMBER 1
 
-char *commands[] = {"cd", "ls", "hexdump", "cp", "whoami", "cat"};
+char *commands[] = {"ls", "hexdump", "cp", "whoami", "cat", "clear"};
+
+//----Built-in functions----
+int cd(char *path[]); //change directory
+
+char *builtincomm[] = {"cd"};
+int (*builtin_f_ptr[])(char *args[]) = {cd};
+//--------------------------
 
 int main() {
 
@@ -24,31 +32,57 @@ int main() {
     unsigned int uid;
     uid = geteuid();
     usr = getpwuid(uid);
+
+    char currentdir[100];
+    char currentuser[100];
+    strcpy(currentdir, usr->pw_dir);
+    strcpy(currentuser, usr->pw_name);
+
 // -----------------------------
-//            --CLI--
+//           ---CLI---
     while(true) {
         char command[1024];
         char *args[100];
-        printf("%s[%s]>", usr->pw_name, usr->pw_dir);
-        if (fgets(command, sizeof(command), stdin) != NULL) {
-            command[strcspn(command, "\n")] = 0;
+        printf("%s[%s]>", currentuser, currentdir);
+        if (fgets(command, sizeof(command), stdin) != NULL && command[0] != '\n') {
+            command[strcspn(command, "\n")] = 0; //cut the final "enter" key
+
             //now the program has to cut the command in a list of token
             char *token = strtok(command, " ");
             int i = 0;
             while ((token != NULL)) {
                 args[i] = token;
                 i++;
+                token = strtok(NULL, " ");
             }
+            args[i] = NULL; //closing the list
+
+            //---COMMAND SEARH AND EXECUTION----
             bool found = false;
+
+            //---first checks if the command is builtin
+            for (ssize_t i = 0; i<BUILTIN_COMMANDS_NUMBER; i++) {
+                if (strcmp(builtincomm[i], args[0]) == 0) {
+                    builtin_f_ptr[i](args);
+                    getcwd(currentdir, sizeof(currentdir)); //refresh dir
+                    found = true;
+                }
+            }
+            //then check for command in *commands[]
             for (ssize_t i = 0; i<COMMANDS_NUMBER; i++) {
                 if (strcmp(commands[i], args[0]) == 0) {
+                    found = true;
                     pid_t pid = fork();
                     if (pid < 0) {
                         perror("Execution failed, not enough memory");
                     }
                     else if (pid == 0) {
-
-                        execve(args[0], args, env);
+                        //now i need to make up the command path in commands/
+                        char commpath[256];
+                        snprintf(commpath, sizeof(commpath), "/home/%s/Desktop/programmiC/shell/commands/%s", currentuser, args[0]);
+                        execve(commpath, args, env);
+                        perror("Error: ");
+                        exit(1);
                     }
                     else {
                         int status;
@@ -61,6 +95,18 @@ int main() {
                 puts("Command not found");
             }
         }
+    }
+    return 0;
+}
+
+//----Built-in functions----
+
+int cd(char *path[]) {
+    if (path[1] == NULL) {
+        puts("Select a dir");
+    }
+    if(chdir(path[1]) == -1) {
+        printf("Can't find directory %s", path[1]);
     }
     return 0;
 }
