@@ -44,7 +44,7 @@ int main() {
     while(true) {
         char command[1024];
         char *args[100];
-        CLI:
+        CLI: //anchor for builtin commands
         printf("%s[%s]>", currentuser, currentdir);
         if (fgets(command, sizeof(command), stdin) != NULL && command[0] != '\n') {
             command[strcspn(command, "\n")] = 0; //cut the final "enter" key
@@ -106,10 +106,10 @@ int main() {
 
 int cd(char *path[]) {
     if (path[1] == NULL) {
-        puts("Select a dir");
+        puts("Select a dir\n");
     }
     if (chdir(path[1]) == -1) {
-        printf("Can't find directory %s", path[1]);
+        printf("Can't find directory %s\n", path[1]);
     }
     return 0;
 }
