@@ -11,15 +11,16 @@
 #include <sys/wait.h>
 
 #define COMMANDS_NUMBER 6
-#define BUILTIN_COMMANDS_NUMBER 1
+#define BUILTIN_COMMANDS_NUMBER 2
 
 char *commands[] = {"ls", "hexdump", "cp", "whoami", "cat", "clear"};
 
 //----Built-in functions----
 int cd(char *path[]); //change directory
+int clear(char *path[]); //clears the CLI, even if it doesnt need any arg still it accepts *path[] to be listed in builtin_f_ptr[]
 
-char *builtincomm[] = {"cd"};
-int (*builtin_f_ptr[])(char *args[]) = {cd};
+char *builtincomm[] = {"cd", "clear"};
+int (*builtin_f_ptr[])(char *args[]) = {cd, clear};
 //--------------------------
 
 int main() {
@@ -43,6 +44,7 @@ int main() {
     while(true) {
         char command[1024];
         char *args[100];
+        CLI:
         printf("%s[%s]>", currentuser, currentdir);
         if (fgets(command, sizeof(command), stdin) != NULL && command[0] != '\n') {
             command[strcspn(command, "\n")] = 0; //cut the final "enter" key
@@ -66,6 +68,7 @@ int main() {
                     builtin_f_ptr[i](args);
                     getcwd(currentdir, sizeof(currentdir)); //refresh dir
                     found = true;
+                    goto CLI; //no need to enter the following loop
                 }
             }
             //then check for command in *commands[]
@@ -105,8 +108,14 @@ int cd(char *path[]) {
     if (path[1] == NULL) {
         puts("Select a dir");
     }
-    if(chdir(path[1]) == -1) {
+    if (chdir(path[1]) == -1) {
         printf("Can't find directory %s", path[1]);
     }
+    return 0;
+}
+
+int clear(char *path[]) {
+    printf("\033[H\033[2J\033[3J"); //ANSI escape code
+    fflush(stdout);
     return 0;
 }
