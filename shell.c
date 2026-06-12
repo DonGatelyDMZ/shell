@@ -10,17 +10,18 @@
 #include <stdbool.h>
 #include <sys/wait.h>
 
-#define COMMANDS_NUMBER 6
-#define BUILTIN_COMMANDS_NUMBER 2
+#define COMMANDS_NUMBER 4
+#define BUILTIN_COMMANDS_NUMBER 3
 
-char *commands[] = {"ls", "hexdump", "cp", "whoami", "cat", "clear"};
+char *commands[] = {"ls", "hexdump", "cp", "cat"};
 
 //----Built-in functions----
 int cd(char *path[]); //change directory
 int clear(char *path[]); //clears the CLI, even if it doesnt need any arg still it accepts *path[] to be listed in builtin_f_ptr[]
+int whoami(char *path[]);
 
-char *builtincomm[] = {"cd", "clear"};
-int (*builtin_f_ptr[])(char *args[]) = {cd, clear};
+char *builtincomm[] = {"cd", "clear", "whoami"};
+int (*builtin_f_ptr[])(char *args[]) = {cd, clear, whoami};
 //--------------------------
 
 int main() {
@@ -63,6 +64,9 @@ int main() {
             bool found = false;
 
             //---first checks if the command is builtin
+            if (strcmp("exit", args[0]) == 0) {
+                exit(0);
+            }
             for (ssize_t i = 0; i<BUILTIN_COMMANDS_NUMBER; i++) {
                 if (strcmp(builtincomm[i], args[0]) == 0) {
                     builtin_f_ptr[i](args);
@@ -105,8 +109,12 @@ int main() {
 //----Built-in functions----
 
 int cd(char *path[]) {
+    struct passwd *usr;
+    unsigned int uid;
+    uid = geteuid();
+    usr = getpwuid(uid);
     if (path[1] == NULL) {
-        puts("Select a dir\n");
+        chdir(usr->pw_dir);
     }
     if (chdir(path[1]) == -1) {
         printf("Can't find directory %s\n", path[1]);
@@ -117,5 +125,14 @@ int cd(char *path[]) {
 int clear(char *path[]) {
     printf("\033[H\033[2J\033[3J"); //ANSI escape code
     fflush(stdout);
+    return 0;
+}
+
+int whoami(char *path[]){
+    struct passwd *usr;
+    unsigned int uid;
+    uid = geteuid();
+    usr = getpwuid(uid);
+    puts(usr->pw_name);
     return 0;
 }
