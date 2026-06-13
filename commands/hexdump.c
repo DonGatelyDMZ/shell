@@ -13,7 +13,6 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     int fd;
-    size_t lenght;
     char *addr;
     struct stat sb;
     fd = open(argv[1], O_RDONLY);

@@ -45,7 +45,6 @@ int main() {
     while(true) {
         char command[1024];
         char *args[100];
-        CLI: //anchor for builtin commands
         printf("%s[%s]>", currentuser, currentdir);
         if (fgets(command, sizeof(command), stdin) != NULL && command[0] != '\n') {
             command[strcspn(command, "\n")] = 0; //cut the final "enter" key
@@ -72,7 +71,7 @@ int main() {
                     builtin_f_ptr[i](args);
                     getcwd(currentdir, sizeof(currentdir)); //refresh dir
                     found = true;
-                    goto CLI; //no need to enter the following loop
+                    continue; //no need to enter the following loop
                 }
             }
             //then check for command in *commands[]
@@ -115,6 +114,7 @@ int cd(char *path[]) {
     usr = getpwuid(uid);
     if (path[1] == NULL) {
         chdir(usr->pw_dir);
+        return 0;
     }
     if (chdir(path[1]) == -1) {
         printf("Can't find directory %s\n", path[1]);
