@@ -9,6 +9,7 @@
 #include <pwd.h>
 #include <stdbool.h>
 #include <sys/wait.h>
+#include <signal.h>
 
 #define COMMANDS_NUMBER 4
 #define BUILTIN_COMMANDS_NUMBER 3
@@ -22,6 +23,13 @@ int whoami(char *path[]);
 
 char *builtincomm[] = {"cd", "clear", "whoami"};
 int (*builtin_f_ptr[])(char *args[]) = {cd, clear, whoami};
+//--------------------------
+//-----Signals Handling-----
+
+void signal_handler(int sigint);
+char n_currentdir[100]; //need this to print path after a signal handling (look in signal_handler function)
+char n_currentuser[100]; //same as above
+
 //--------------------------
 
 int main() {
@@ -40,8 +48,20 @@ int main() {
     strcpy(currentdir, usr->pw_dir);
     strcpy(currentuser, usr->pw_name);
 
+//  ---signals handling---
+    struct sigaction sa;
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGQUIT, &sa, NULL);
+
+    strcpy(n_currentdir, currentdir);
+    strcpy(n_currentuser, currentuser);
+
 // -----------------------------
 //           ---CLI---
+    shell:
     while(true) {
         char command[1024];
         char *args[100];
@@ -70,10 +90,14 @@ int main() {
                 if (strcmp(builtincomm[i], args[0]) == 0) {
                     builtin_f_ptr[i](args);
                     getcwd(currentdir, sizeof(currentdir)); //refresh dir
-                    found = true;
-                    continue; //no need to enter the following loop
+
+                    strcpy(n_currentdir, currentdir); //refresh global dir and user values for signal handling
+                    strcpy(n_currentuser, currentuser);
+
+                    goto shell; //no need to enter the following loop
                 }
             }
+
             //then check for command in *commands[]
             for (ssize_t i = 0; i<COMMANDS_NUMBER; i++) {
                 if (strcmp(commands[i], args[0]) == 0) {
@@ -83,6 +107,15 @@ int main() {
                         perror("Execution failed, not enough memory");
                     }
                     else if (pid == 0) {
+
+                        //Signals handling
+                        struct sigaction son_sa;
+                        son_sa.sa_handler = SIG_DFL;
+                        sigemptyset(&son_sa.sa_mask);
+                        son_sa.sa_flags = 0;
+                        sigaction(SIGINT, &son_sa, NULL);
+                        sigaction(SIGQUIT, &son_sa, NULL);
+
                         //now i need to make up the command path in commands/
                         char commpath[256];
                         snprintf(commpath, sizeof(commpath), "/home/%s/Desktop/programmiC/shell/commands/%s", currentuser, args[0]);
@@ -123,7 +156,7 @@ int cd(char *path[]) {
 }
 
 int clear(char *path[]) {
-    printf("\033[H\033[2J\033[3J"); //ANSI escape code
+    printf("\033[H\033[2J\033[3J"); //ANSI escape sequence
     fflush(stdout);
     return 0;
 }
@@ -136,3 +169,26 @@ int whoami(char *path[]){
     puts(usr->pw_name);
     return 0;
 }
+
+
+//----Signal Handler----
+
+void signal_handler(int sigint) {
+    switch (sigint) {
+        case SIGINT: printf("\n%s[%s]>", n_currentuser, n_currentdir); break;
+        case SIGQUIT: printf("\n%s[%s]>", n_currentuser, n_currentdir); break;
+        default: break;
+    }
+    fflush(stdout);
+}
+
+// ---Pipeline discover
+/*
+int pipeline_discover(char *command[]) {
+    int i = 0;
+    bool pipeline = false;
+    while (command[i] != NULL) {
+        strcmp(command[i], (char)'|');
+    }
+}
+*/
