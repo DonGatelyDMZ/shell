@@ -13,6 +13,7 @@
 
 #define COMMANDS_NUMBER 4
 #define BUILTIN_COMMANDS_NUMBER 3
+#define MAX_BUFF 1024 //for pipeline
 
 char *commands[] = {"ls", "hexdump", "cp", "cat"};
 
@@ -31,6 +32,11 @@ char n_currentdir[100]; //need this to print path after a signal handling (look 
 char n_currentuser[100]; //same as above
 
 //--------------------------
+// ---Shell functions---
+int command_exec(char *currentuser, char *args[], char *env[]);
+bool command_search(char *args[]);
+int builtin_command_search(char *args[]);
+
 
 int main() {
 
@@ -69,44 +75,40 @@ int main() {
         if (fgets(command, sizeof(command), stdin) != NULL && command[0] != '\n') {
             command[strcspn(command, "\n")] = 0; //cut the final "enter" key
 
-            //now the program has to cut the command in a list of token
+            //now the program has to cut the command in a list of token + pipe discovery
             char *token = strtok(command, " ");
-            int i = 0;
+            int i_token = 0;
+            int pipe_index = -1;
             while ((token != NULL)) {
-                args[i] = token;
-                i++;
+                args[i_token] = token;
+                if(!strcmp(token, "|")) pipe_index = i_token;
+                i_token++;
                 token = strtok(NULL, " ");
             }
-            args[i] = NULL; //closing the list
+            args[i_token] = NULL; //closing the list
 
-            //---COMMAND SEARH AND EXECUTION----
-            bool found = false;
+            //---PIPE HANDLING---
+            if (pipe_index > 0) {
+                char **command_1 = args;
+                char **command_2 = &args[pipe_index + 1];
+                command_1[pipe_index] = NULL;
 
-            //---first checks if the command is builtin
-            if (strcmp("exit", args[0]) == 0) {
-                exit(0);
-            }
-            for (ssize_t i = 0; i<BUILTIN_COMMANDS_NUMBER; i++) {
-                if (strcmp(builtincomm[i], args[0]) == 0) {
-                    builtin_f_ptr[i](args);
-                    getcwd(currentdir, sizeof(currentdir)); //refresh dir
-
-                    strcpy(n_currentdir, currentdir); //refresh global dir and user values for signal handling
-                    strcpy(n_currentuser, currentuser);
-
-                    goto shell; //no need to enter the following loop
+                int fdpipe[2];
+                if (pipe(fdpipe) == -1) {
+                    perror("Failed to pipe");
+                    goto shell;
                 }
-            }
 
-            //then check for command in *commands[]
-            for (ssize_t i = 0; i<COMMANDS_NUMBER; i++) {
-                if (strcmp(commands[i], args[0]) == 0) {
-                    found = true;
-                    pid_t pid = fork();
-                    if (pid < 0) {
+                pid_t pipe_in = fork();
+                switch(pipe_in) {
+                    case -1: {
                         perror("Execution failed, not enough memory");
+                        break;
                     }
-                    else if (pid == 0) {
+                    case 0: {
+                        dup2(fdpipe[1], STDOUT_FILENO); //send the output of command_1 to fdpipe[1]
+                        close(fdpipe[1]);
+                        close(fdpipe[0]);
 
                         //Signals handling
                         struct sigaction son_sa;
@@ -116,27 +118,115 @@ int main() {
                         sigaction(SIGINT, &son_sa, NULL);
                         sigaction(SIGQUIT, &son_sa, NULL);
 
-                        //now i need to make up the command path in commands/
-                        char commpath[256];
-                        snprintf(commpath, sizeof(commpath), "/home/%s/Desktop/programmiC/shell/commands/%s", currentuser, args[0]);
-                        execve(commpath, args, env);
-                        perror("Error: ");
+                        if(builtin_command_search(command_1) != -1) {
+                            builtin_f_ptr[builtin_command_search(command_1)](command_1);
+                        }
+
+                        else if(command_search(command_1)) {
+                            command_exec(currentuser, command_1, env);
+                        }
                         exit(1);
+                        break;
                     }
-                    else {
-                        int status;
-                        wait(&status);
-                    }
-                    break;
                 }
+                pid_t pipe_out = fork();
+                switch(pipe_out) {
+                    case -1: {
+                        perror("Execution failed, not enough memory");
+                        break;
+                    }
+                    case 0: {
+                        dup2(fdpipe[1], STDIN_FILENO); //send the output of command_1 to fdpipe[1]
+                        close(fdpipe[1]);
+                        close(fdpipe[0]);
+
+                        //Signals handling
+                        struct sigaction son_sa;
+                        son_sa.sa_handler = SIG_DFL;
+                        sigemptyset(&son_sa.sa_mask);
+                        son_sa.sa_flags = 0;
+                        sigaction(SIGINT, &son_sa, NULL);
+                        sigaction(SIGQUIT, &son_sa, NULL);
+
+                        if(builtin_command_search(command_2) != -1) {
+                            builtin_f_ptr[builtin_command_search(command_1)](command_1);
+                        }
+
+                        else if(command_search(command_2)) {
+                            command_exec(currentuser, command_2, env);
+                        }
+                        exit(1);
+                        break;
+                    }
+                }
+                close(fdpipe[0]);
+                close(fdpipe[1]);
+
+                waitpid(pipe_in, NULL, 0);
+                waitpid(pipe_out, NULL, 0);
+
+                goto shell;
             }
-            if (!found) {
-                puts("Command not found");
+
+            //-------------NO PIPE--------------
+            //---COMMAND SEARH AND EXECUTION----
+
+            //---first checks if the command is exit
+            if (strcmp("exit", args[0]) == 0) {
+                exit(0);
             }
+
+            //---then checks if the command is builtin
+            int builtin_comm_index = builtin_command_search(args);
+            if (builtin_comm_index > -1) {
+                builtin_f_ptr[builtin_comm_index](args);
+                getcwd(currentdir, sizeof(currentdir)); //refresh dir
+
+                strcpy(n_currentdir, currentdir); //refresh global dir and user values for signal handling
+                strcpy(n_currentuser, currentuser);
+
+                goto shell; //no need to enter the following loop
+            }
+
+            //in the end, check for command in args
+            if (command_search(args)) { //commad_search(args) returns true if found
+                pid_t pid = fork();
+                if (pid < 0) {
+                    perror("Execution failed, not enough memory");
+                }
+                else if (pid == 0) {
+
+                    //Signals handling
+                    struct sigaction son_sa;
+                    son_sa.sa_handler = SIG_DFL;
+                    sigemptyset(&son_sa.sa_mask);
+                    son_sa.sa_flags = 0;
+                    sigaction(SIGINT, &son_sa, NULL);
+                    sigaction(SIGQUIT, &son_sa, NULL);
+
+                    command_exec(currentuser, args, env);
+                    exit(1);
+                }
+                else {
+                    int status;
+                    wait(&status);
+                }
+                break;
+            }
+        }
+        if (!command_search(args)) {
+            puts("Command not found");
         }
     }
     return 0;
 }
+
+
+
+//-----------------------------------
+// ------------FUNCTIONS-------------
+// ----------------------------------
+
 
 //----Built-in functions----
 
@@ -182,13 +272,28 @@ void signal_handler(int sigint) {
     fflush(stdout);
 }
 
-// ---Pipeline discover
-/*
-int pipeline_discover(char *command[]) {
-    int i = 0;
-    bool pipeline = false;
-    while (command[i] != NULL) {
-        strcmp(command[i], (char)'|');
-    }
+// Shell functions
+
+int command_exec(char *currentuser, char *args[], char *env[]) {
+    char commpath[256];
+    snprintf(commpath, sizeof(commpath), "/home/%s/Desktop/programmiC/shell/commands/%s", currentuser, args[0]);
+    execve(commpath, args, env);
+    perror("Error: ");
+    return 0;
 }
-*/
+
+bool command_search(char *args[]) {
+    for (ssize_t i = 0; i<COMMANDS_NUMBER; i++) {
+        if (strcmp(commands[i], args[0]) == 0) return true;
+    }
+    return false;
+}
+
+int builtin_command_search(char *args[]) {
+    for (int i = 0; i < BUILTIN_COMMANDS_NUMBER; i++) {
+        if (strcmp(args[0], builtincomm[i]) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
