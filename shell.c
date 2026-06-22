@@ -67,7 +67,8 @@ int main() {
 
 // -----------------------------
 //           ---CLI---
-    shell:
+// -----------------------------
+    shell: //yeah, i use goto in 2026
     while(true) {
         char command[1024];
         char *args[100];
@@ -79,15 +80,26 @@ int main() {
             char *token = strtok(command, " ");
             int i_token = 0;
             int pipe_index = -1;
+            int redirection_index = -1;
             while ((token != NULL)) {
                 args[i_token] = token;
                 if(!strcmp(token, "|")) pipe_index = i_token;
+                if(!strcmp(token, ">")) redirection_index = i_token;
                 i_token++;
                 token = strtok(NULL, " ");
             }
             args[i_token] = NULL; //closing the list
 
-            //---PIPE HANDLING---
+            //---first checks if the command is not NULL or is exit
+            if (args[0] == NULL) goto shell;
+            if (strcmp("exit", args[0]) == 0) {
+                exit(0);
+            }
+
+            //-------------------------
+            //------PIPE HANDLING------
+            //-------------------------
+
             if (pipe_index > 0) {
                 char **command_1 = args;
                 char **command_2 = &args[pipe_index + 1];
@@ -149,7 +161,7 @@ int main() {
                         sigaction(SIGQUIT, &son_sa, NULL);
 
                         if(builtin_command_search(command_2) != -1) {
-                            builtin_f_ptr[builtin_command_search(command_1)](command_1);
+                            builtin_f_ptr[builtin_command_search(command_2)](command_2);
                         }
 
                         else if(command_search(command_2)) {
@@ -168,15 +180,65 @@ int main() {
                 goto shell;
             }
 
-            //-------------NO PIPE--------------
-            //---COMMAND SEARH AND EXECUTION----
+            //----------------------------------
+            //-------REDIRECTION HANDLING-------
+            //----------------------------------
 
-            //---first checks if the command is exit
-            if (strcmp("exit", args[0]) == 0) {
-                exit(0);
+            if (redirection_index > 0) {
+                char **comm = args;
+                comm[redirection_index] = NULL;
+
+                char *redirection_file = args[redirection_index+1];
+
+                int fd = open(redirection_file, O_WRONLY | O_CREAT | O_TRUNC, 0664);
+                if (fd == -1) {
+                    perror("Error");
+                    goto shell;
+                }
+
+                pid_t pid = fork();
+                switch (pid) {
+                    case -1: {
+                        perror("Execution failed, not enough memory");
+                    }
+                    case 0: {
+                        dup2(fd, STDOUT_FILENO);
+                        close(fd);
+
+                        //Signals handling
+                        struct sigaction son_sa;
+                        son_sa.sa_handler = SIG_DFL;
+                        sigemptyset(&son_sa.sa_mask);
+                        son_sa.sa_flags = 0;
+                        sigaction(SIGINT, &son_sa, NULL);
+                        sigaction(SIGQUIT, &son_sa, NULL);
+
+                        if(builtin_command_search(comm) != -1) {
+                            builtin_f_ptr[builtin_command_search(comm)](comm);
+                        }
+
+                        else if(command_search(comm)) {
+                            command_exec(currentuser, comm, env);
+                        }
+
+                        else {
+                            printf("Command not found");
+                        }
+                        exit(1);
+                        break;
+                    }
+                }
+                close(fd);
+                waitpid(pid, NULL, 0);
+                goto shell;
             }
 
-            //---then checks if the command is builtin
+
+            //---------NORMAL EXECUTION---------
+            //---COMMAND SEARH AND EXECUTION----
+
+
+            //---checks if the command is builtin
             int builtin_comm_index = builtin_command_search(args);
             if (builtin_comm_index > -1) {
                 builtin_f_ptr[builtin_comm_index](args);
@@ -211,7 +273,6 @@ int main() {
                     int status;
                     wait(&status);
                 }
-                break;
             }
         }
         if (!command_search(args)) {
